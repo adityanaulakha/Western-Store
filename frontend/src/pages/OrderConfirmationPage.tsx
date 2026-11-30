@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useLocation, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { motion } from 'motion/react';
 import { useStore } from '../context/StoreContext';
@@ -53,6 +53,12 @@ export const OrderConfirmationPage: React.FC = () => {
   const [isVerifying, setIsVerifying] = useState(false);
   const [copiedAwb, setCopiedAwb] = useState<string | null>(null);
 
+  const verificationRanRef = useRef(false);
+  const addOrderRef = useRef(addOrder);
+  addOrderRef.current = addOrder;
+  const clearCartRef = useRef(clearCart);
+  clearCartRef.current = clearCart;
+
   useEffect(() => {
     // 1. Try resolving immediately from in-memory / local storage orders
     if (orderId) {
@@ -62,115 +68,125 @@ export const OrderConfirmationPage: React.FC = () => {
       }
     }
 
-    // 2. Authoritative verification with backend (especially on 3DS browser redirect)
-    // Skip if order already came from checkout (payment was verified inline)
+    // If order already came from checkout (payment was verified inline), ensure cart is clear and skip re-verify
+    if (arrivedFromCheckout) {
+      clearCartRef.current();
+      return;
+    }
+
     const targetToVerify = cfOrderIdParam || orderId;
+    if (!targetToVerify) return;
+
+    // Prevent duplicate verification runs / infinite loops
+    if (verificationRanRef.current) return;
+    verificationRanRef.current = true;
+
+    setIsVerifying(true);
     const backendUrl = getBackendUrl();
 
-    if (targetToVerify && !arrivedFromCheckout) {
-      setIsVerifying(true);
+    fetch(`${backendUrl}/api/payments/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        order_id: targetToVerify,
+        orderId,
+      }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.verified && data.order) {
+          const row = data.order;
+          const trackingUrl = resolveTrackingUrl(row.courier_name, row.tracking_number, row.tracking_link);
+          const fee = Number(row.shipping_address?.shipping_fee ?? 0);
+          const totalAmt = Number(row.total_amount ?? 0);
+          const subtotalAmt = Number(row.shipping_address?.subtotal ?? (totalAmt - fee));
+          const normalized: Order = {
+            id: row.id || orderId || `ord_${Date.now()}`,
+            orderNumber: row.order_number || row.orderNumber || data.orderNumber || orderId || 'TWS-ORDER',
+            createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+            customerName: row.customer_name || row.customerName || 'Customer',
+            phone: row.customer_phone || row.phone || '',
+            email: row.customer_email || row.email,
+            address: row.shipping_address?.address || row.address || 'Provided during checkout',
+            pincode: row.shipping_address?.pincode || row.pincode || '',
+            city: row.shipping_address?.city || row.city || '',
+            state: row.shipping_address?.state || row.state || '',
+            notes: row.notes || row.shipping_address?.notes,
+            items: Array.isArray(row.items) && row.items.length > 0 ? row.items : [],
+            subtotal: subtotalAmt,
+            shippingFee: fee,
+            total: totalAmt,
+            status: (row.status as any) || 'Paid',
+            paymentMethod: 'cashfree',
+            courierName: row.courier_name,
+            trackingNumber: row.tracking_number,
+            trackingLink: trackingUrl || row.tracking_link,
+          };
 
-      fetch(`${backendUrl}/api/payments/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          order_id: targetToVerify,
-          orderId,
-        }),
-      })
-        .then((r) => r.json())
-        .then((data) => {
-          if (data.verified && data.order) {
-            const row = data.order;
-            const trackingUrl = resolveTrackingUrl(row.courier_name, row.tracking_number, row.tracking_link);
-            const normalized: Order = {
-              id: row.id || orderId || `ord_${Date.now()}`,
-              orderNumber: row.order_number || row.orderNumber || data.orderNumber || orderId || 'TWS-ORDER',
-              createdAt: row.created_at || row.createdAt || new Date().toISOString(),
-              customerName: row.customer_name || row.customerName || order?.customerName || 'Customer',
-              phone: row.customer_phone || row.phone || order?.phone || '',
-              email: row.customer_email || row.email || order?.email,
-              address: row.shipping_address?.address || row.address || order?.address || 'Provided during checkout',
-              pincode: row.shipping_address?.pincode || row.pincode || order?.pincode || '',
-              city: row.shipping_address?.city || row.city || order?.city || '',
-              state: row.shipping_address?.state || row.state || order?.state || '',
-              notes: row.notes || row.shipping_address?.notes || order?.notes,
-              items: Array.isArray(row.items) && row.items.length > 0 ? row.items : (order?.items || []),
-              subtotal: Number(row.shipping_address?.subtotal ?? (Number(row.total_amount || 0) - Number(row.shipping_address?.shipping_fee || 0)) ?? order?.subtotal ?? 0),
-              shippingFee: Number(row.shipping_address?.shipping_fee ?? order?.shippingFee ?? 0),
-              total: Number(row.total_amount ?? row.total ?? order?.total ?? 0),
-              status: (row.status as any) || 'Paid',
-              paymentMethod: 'cashfree',
-              courierName: row.courier_name,
-              trackingNumber: row.tracking_number,
-              trackingLink: trackingUrl || row.tracking_link,
-            };
-
-            setOrder(normalized);
-            addOrder(normalized);
-            clearCart();
-            try {
-              if (normalized.address && normalized.pincode) {
-                addOrderAddress({
-                  name: normalized.customerName,
-                  phone: normalized.phone,
-                  address: normalized.address,
-                  city: normalized.city,
-                  state: normalized.state,
-                  pincode: normalized.pincode,
-                  label: 'Delivery Address',
-                });
+          setOrder(normalized);
+          addOrderRef.current(normalized);
+          clearCartRef.current();
+          try {
+            if (normalized.address && normalized.pincode) {
+              addOrderAddress({
+                name: normalized.customerName,
+                phone: normalized.phone,
+                address: normalized.address,
+                city: normalized.city,
+                state: normalized.state,
+                pincode: normalized.pincode,
+                label: 'Delivery Address',
+              });
+            }
+            localStorage.removeItem('tws_pending_order');
+          } catch {}
+        } else {
+          // If verify was inconclusive, fallback once to read-only order lookup
+          const cleanTarget = (targetToVerify || '').replace(/^#/, '').trim();
+          return fetch(`${backendUrl}/api/orders/lookup/${encodeURIComponent(cleanTarget)}`)
+            .then((res) => (res.ok ? res.json() : null))
+            .then((lookupData) => {
+              if (lookupData?.success && lookupData.order) {
+                const row = lookupData.order;
+                const trackingUrl = resolveTrackingUrl(row.courier_name, row.tracking_number, row.tracking_link);
+                const fee = Number(row.shipping_address?.shipping_fee ?? 0);
+                const totalAmt = Number(row.total_amount ?? 0);
+                const subtotalAmt = Number(row.shipping_address?.subtotal ?? (totalAmt - fee));
+                const updated: Order = {
+                  id: row.id || `ord_${Date.now()}`,
+                  orderNumber: row.order_number || cleanTarget,
+                  createdAt: row.created_at || new Date().toISOString(),
+                  customerName: row.customer_name || 'Customer',
+                  phone: row.customer_phone || '',
+                  email: row.customer_email,
+                  address: row.shipping_address?.address || row.address || '',
+                  pincode: row.shipping_address?.pincode || row.pincode || '',
+                  city: row.shipping_address?.city || row.city || '',
+                  state: row.shipping_address?.state || row.state || '',
+                  items: Array.isArray(row.items) ? row.items : [],
+                  total: totalAmt,
+                  subtotal: subtotalAmt,
+                  shippingFee: fee,
+                  status: (row.status as any) || 'Paid',
+                  paymentMethod: 'cashfree',
+                  courierName: row.courier_name,
+                  trackingNumber: row.tracking_number,
+                  trackingLink: trackingUrl || row.tracking_link,
+                };
+                setOrder(updated);
+                addOrderRef.current(updated);
+                clearCartRef.current();
               }
-              localStorage.removeItem('tws_pending_order');
-            } catch {}
-          }
-        })
-        .catch((err) => {
-          console.warn('[OrderConfirmation Verification Notice]', err);
-        })
-        .finally(() => {
-          setIsVerifying(false);
-        });
-
-      // Always fetch latest authoritative tracking and status details
-      const cleanTarget = (targetToVerify || '').replace(/^#/, '').trim();
-      fetch(`${backendUrl}/api/orders/lookup/${encodeURIComponent(cleanTarget)}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data?.success && data.order) {
-            const row = data.order;
-            const trackingUrl = resolveTrackingUrl(row.courier_name, row.tracking_number, row.tracking_link);
-            setOrder((prev) => {
-              const updated: Order = {
-                ...(prev || {}),
-                id: row.id || prev?.id || `ord_${Date.now()}`,
-                orderNumber: row.order_number || prev?.orderNumber || cleanTarget,
-                createdAt: row.created_at || prev?.createdAt || new Date().toISOString(),
-                customerName: row.customer_name || prev?.customerName || 'Customer',
-                phone: row.customer_phone || prev?.phone || '',
-                email: row.customer_email || prev?.email,
-                address: row.shipping_address?.address || row.address || prev?.address || '',
-                pincode: row.shipping_address?.pincode || row.pincode || prev?.pincode || '',
-                city: row.shipping_address?.city || row.city || prev?.city || '',
-                state: row.shipping_address?.state || row.state || prev?.state || '',
-                items: Array.isArray(row.items) && row.items.length > 0 ? row.items : (prev?.items || []),
-                total: Number(row.total_amount ?? prev?.total ?? 0),
-                subtotal: Number(row.total_amount ?? prev?.subtotal ?? 0),
-                shippingFee: 0,
-                status: (row.status as any) || prev?.status || 'Paid',
-                paymentMethod: 'cashfree',
-                courierName: row.courier_name || prev?.courierName,
-                trackingNumber: row.tracking_number || prev?.trackingNumber,
-                trackingLink: trackingUrl || row.tracking_link || prev?.trackingLink,
-              };
-              addOrder(updated);
-              return updated;
             });
-          }
-        })
-        .catch(() => {});
-    }
-  }, [orderId, cfOrderIdParam, addOrder, clearCart]);
+        }
+      })
+      .catch((err) => {
+        console.warn('[OrderConfirmation Verification Notice]', err);
+      })
+      .finally(() => {
+        setIsVerifying(false);
+      });
+  }, [orderId, cfOrderIdParam, arrivedFromCheckout]);
 
   const targetOrderNumber =
     order?.orderNumber ||

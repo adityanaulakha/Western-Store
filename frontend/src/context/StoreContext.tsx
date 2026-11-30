@@ -1522,9 +1522,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
   };
 
-  const clearCart = () => {
+  const clearCart = useCallback(() => {
     setCart([]);
-  };
+  }, []);
 
   // Wishlist Helpers
   const toggleWishlist = (productId: string) => {

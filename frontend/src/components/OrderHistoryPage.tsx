@@ -489,7 +489,18 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({ embedded = f
                                 )}
                               </div>
 
-
+                              {trackingUrl && (
+                                <a
+                                  href={trackingUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#721B29] hover:bg-[#5A1520] text-white text-xs font-semibold rounded-lg transition-colors shadow-xs shrink-0 cursor-pointer"
+                                >
+                                  <Truck className="w-3.5 h-3.5 text-[#E6C280]" />
+                                  <span>Track Live Shipment</span>
+                                  <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                                </a>
+                              )}
                             </div>
                           );
                         })() : null}

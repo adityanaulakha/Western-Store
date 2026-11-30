@@ -68,6 +68,15 @@ export const CheckoutPage: React.FC = () => {
   const [agreedToPolicies, setAgreedToPolicies] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [shippingEstimate, setShippingEstimate] = useState<any>(() => {
+    try {
+      const cached = localStorage.getItem('tws_cached_delivery_estimate');
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isCheckingShipping, setIsCheckingShipping] = useState(false);
 
   // Prefill from saved profile / default address when logged in
   useEffect(() => {
@@ -85,6 +94,43 @@ export const CheckoutPage: React.FC = () => {
       pincode: addr?.pincode || prev.pincode,
     }));
   }, [currentUser?.id]);
+
+  // Check Shiprocket shipping rates & EDD when 6-digit pincode is present
+  useEffect(() => {
+    const pin = (formData.pincode || '').replace(/\D/g, '').slice(0, 6);
+    if (pin.length === 6) {
+      let cancelled = false;
+      setIsCheckingShipping(true);
+      const backendUrl = getBackendUrl();
+      fetch(`${backendUrl}/api/shipping/calculate-rates`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pincode: pin,
+          items: activeItems,
+          subtotal: activeSubtotal,
+        }),
+      })
+        .then((res) => res.json())
+        .then((data) => {
+          if (!cancelled && data.success) {
+            setShippingEstimate(data);
+            try {
+              localStorage.setItem('tws_delivery_pincode', pin);
+              localStorage.setItem('tws_cached_delivery_estimate', JSON.stringify(data));
+            } catch {}
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setIsCheckingShipping(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [formData.pincode, activeItems.length, activeSubtotal]);
 
   // If user arrives at checkout with 0 items, redirect to cart or shop
   useEffect(() => {
@@ -591,14 +637,43 @@ export const CheckoutPage: React.FC = () => {
                   <span>Subtotal</span>
                   <span className="font-bold text-[#242120]">₹{activeSubtotal.toLocaleString('en-IN')}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span>Delivery Charges</span>
+                <div className="flex justify-between items-center">
+                  <span>Standard Shipping</span>
                   <span className="font-semibold text-emerald-700">Free across India</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Estimated Dispatch</span>
                   <span className="font-semibold text-[#242120]">Within 24-48 Hours</span>
                 </div>
+
+                {/* Estimated Delivery Timeline */}
+                {shippingEstimate?.isServiceable && (
+                  <div className="bg-[#FAF8F3] p-3 rounded-lg border border-[#EAE4D9] space-y-1 my-2">
+                    <div className="flex items-center gap-1.5 text-xs text-[#242120]">
+                      <Truck className="w-3.5 h-3.5 text-[#721B29] shrink-0" />
+                      <span>
+                        Estimated Delivery by:{' '}
+                        <strong className="text-[#721B29]">
+                          {shippingEstimate.estimatedDeliveryDate || `in ${shippingEstimate.estimatedDays || 3} business days`}
+                        </strong>
+                      </span>
+                    </div>
+                    {shippingEstimate.city && (
+                      <p className="text-[11px] text-[#736B63] pl-5">
+                        Delivering to {shippingEstimate.city}
+                        {shippingEstimate.state ? `, ${shippingEstimate.state}` : ''} ({shippingEstimate.pincode})
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {isCheckingShipping && (
+                  <div className="text-[11px] text-[#736B63] flex items-center gap-1.5 py-1">
+                    <Loader2 className="w-3 h-3 animate-spin text-[#721B29]" />
+                    <span>Calculating delivery timeline...</span>
+                  </div>
+                )}
+
                 <div className="pt-3 border-t border-[#EAE4D9] flex justify-between font-bold text-base text-[#242120]">
                   <span>Total Payable</span>
                   <span className="text-[#721B29]">₹{activeSubtotal.toLocaleString('en-IN')}</span>

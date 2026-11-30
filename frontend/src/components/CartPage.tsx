@@ -27,6 +27,15 @@ export const CartPage: React.FC = () => {
     navigateToProduct,
   } = useStore();
 
+  const cachedEstimate = (() => {
+    try {
+      const c = localStorage.getItem('tws_cached_delivery_estimate');
+      return c ? JSON.parse(c) : null;
+    } catch {
+      return null;
+    }
+  })();
+
   return (
     <>
       <SEOHead title="Shopping Bag" description="Review your selected items and proceed to secure checkout." noIndex />
@@ -207,6 +216,16 @@ export const CartPage: React.FC = () => {
                     <span>International Courier</span>
                     <span className="text-[#8C8276]">Available on Request</span>
                   </div>
+
+                  {cachedEstimate?.estimatedDeliveryDate && (
+                    <div className="py-2 px-2.5 bg-[#FAF8F3] rounded border border-[#EAE4D9] text-[11px] text-[#5C544B] flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Truck className="w-3.5 h-3.5 text-[#721B29]" />
+                        <span>Estimated Delivery ({cachedEstimate.deliveryPincode}):</span>
+                      </span>
+                      <span className="font-bold text-[#721B29]">{cachedEstimate.estimatedDeliveryDate}</span>
+                    </div>
+                  )}
                   <div className="pt-3 border-t border-[#F0EBE1] flex justify-between items-baseline">
                     <span className="font-serif text-base font-bold text-[#242120]">Estimated Total</span>
                     <span className="font-sans text-2xl font-bold text-[#721B29]">

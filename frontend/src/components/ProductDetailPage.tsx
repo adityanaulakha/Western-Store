@@ -8,6 +8,7 @@ import { PDPSkeleton } from './Skeletons';
 import { getOptimizedImageUrl, FALLBACK_PRODUCT_IMAGE } from '../utils/imageUtils';
 import { CartItem } from '../types';
 import { SEOHead } from './common/SEOHead';
+import { DeliveryEstimator } from './DeliveryEstimator';
 import {
   Heart,
   ShoppingBag,
@@ -958,6 +959,11 @@ export const ProductDetailPage: React.FC = () => {
                         )}
                       </AnimatePresence>
                     </motion.button>
+                  </div>
+
+                  {/* Real-time Shiprocket Delivery Estimator */}
+                  <div className="mt-5">
+                    <DeliveryEstimator />
                   </div>
 
                   {/* Social Media Share Buttons */}

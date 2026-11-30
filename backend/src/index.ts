@@ -10,6 +10,12 @@ import rateLimit from 'express-rate-limit';
 import { createClient } from '@supabase/supabase-js';
 import { requireAdmin, createRequireUser, AuthenticatedRequest } from './middleware/auth.js';
 import { generateOrderId, resolveOrderNumber } from './orderId.js';
+import {
+  checkDeliveryServiceability,
+  createShiprocketOrder,
+  getShiprocketTracking,
+  DEFAULT_STORE_PINCODE,
+} from './services/shiprocket.js';
 
 // ─── Environment Startup Verification ─────────────────────────────────────
 const REQUIRED_ENV_VARS = ['ADMIN_EMAIL', 'ADMIN_PASSWORD', 'JWT_SECRET'];
@@ -1041,6 +1047,92 @@ app.post('/api/payments/create-order', orderCreateLimiter, async (req, res) => {
   }
 });
 
+// ─── Shiprocket Order Auto-Capture Helper ─────────────────────────────────
+async function captureOrderInShiprocket(orderRow: any): Promise<void> {
+  if (!supabase || !orderRow || !orderRow.order_number) return;
+  if (!process.env.SHIPROCKET_EMAIL || !process.env.SHIPROCKET_PASSWORD) {
+    console.log('ℹ️ [Shiprocket] Skipping auto-capture: credentials not configured in environment.');
+    return;
+  }
+
+  try {
+    const history = Array.isArray(orderRow.status_history) ? orderRow.status_history : [];
+    const alreadyCaptured = history.some(
+      (h: any) => (h?.note && h.note.includes('Shiprocket Order Created')) || h?.shiprocketOrderId
+    );
+    if (alreadyCaptured) {
+      console.log(`ℹ️ [Shiprocket] Order ${orderRow.order_number} already captured.`);
+      return;
+    }
+
+    const shippingAddr =
+      typeof orderRow.shipping_address === 'string'
+        ? JSON.parse(orderRow.shipping_address)
+        : orderRow.shipping_address || {};
+
+    const captureRes = await createShiprocketOrder({
+      orderNumber: orderRow.order_number,
+      customerName: orderRow.customer_name || 'Valued Customer',
+      customerPhone: orderRow.customer_phone || '',
+      customerEmail: orderRow.customer_email || undefined,
+      shippingAddress: {
+        address: shippingAddr.address || 'Address provided at checkout',
+        city: shippingAddr.city || '',
+        state: shippingAddr.state || '',
+        pincode: shippingAddr.pincode || '',
+        notes: shippingAddr.notes || '',
+      },
+      items: Array.isArray(orderRow.items) ? orderRow.items : [],
+      totalAmount: Number(orderRow.total_amount) || 0,
+      paymentMethod: orderRow.payment_method || 'Prepaid',
+      createdAt: orderRow.created_at || new Date().toISOString(),
+    });
+
+    if (captureRes.success && captureRes.orderId) {
+      console.log(
+        `📦 [Shiprocket Success] Captured order ${orderRow.order_number} in Shiprocket (Order ID: ${captureRes.orderId}, Shipment ID: ${captureRes.shipmentId})`
+      );
+
+      const newHistoryItem: any = {
+        status: orderRow.status || 'Paid',
+        timestamp: new Date().toISOString(),
+        note: `Captured in Shiprocket (Order ID: ${captureRes.orderId})`,
+        shiprocketOrderId: captureRes.orderId,
+        shiprocketShipmentId: captureRes.shipmentId,
+      };
+
+      const updates: any = {
+        status_history: [...history, newHistoryItem],
+        updated_at: new Date().toISOString(),
+      };
+
+      if (captureRes.awbCode) {
+        updates.tracking_number = captureRes.awbCode;
+        updates.tracking_link = `https://shiprocket.co/tracking/${captureRes.awbCode}`;
+        updates.courier_name = 'Shiprocket Express';
+      }
+
+      await supabase.from('orders').update(updates).eq('id', orderRow.id);
+    } else {
+      console.warn(`⚠️ [Shiprocket Notice] Order capture response:`, captureRes.error || captureRes);
+      const failHistoryItem = {
+        status: orderRow.status || 'Paid',
+        timestamp: new Date().toISOString(),
+        note: `Shiprocket auto-capture notice: ${captureRes.error || 'Pending warehouse/pickup setup in Shiprocket'}`,
+      };
+      await supabase
+        .from('orders')
+        .update({
+          status_history: [...history, failHistoryItem],
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', orderRow.id);
+    }
+  } catch (err: any) {
+    console.error('❌ [Shiprocket Auto-capture Exception]:', err?.message || err);
+  }
+}
+
 // 2. Verify Cashfree Payment
 app.post('/api/payments/verify', async (req, res) => {
   if (!supabase) {
@@ -1196,6 +1288,14 @@ app.post('/api/payments/verify', async (req, res) => {
       .or(orFilters.join(','))
       .maybeSingle();
 
+    // Auto-capture order in Shiprocket asynchronously
+    const paidOrder = finalOrder || matchedOrder;
+    if (paidOrder) {
+      captureOrderInShiprocket(paidOrder).catch((e) => {
+        console.error('Shiprocket capture error:', e);
+      });
+    }
+
     res.json({
       success: true,
       verified: true,
@@ -1342,6 +1442,18 @@ app.post('/api/payments/webhook', async (req, res) => {
 
           if (existingOrder.payment_status !== 'paid' && Array.isArray(existingOrder.items)) {
             await decrementInventoryForItems(existingOrder.items);
+          }
+
+          // Auto-capture in Shiprocket
+          const { data: updatedPaidOrder } = await supabase
+            .from('orders')
+            .select('*')
+            .eq('id', existingOrder.id)
+            .maybeSingle();
+          if (updatedPaidOrder) {
+            captureOrderInShiprocket(updatedPaidOrder).catch((e) => {
+              console.error('Shiprocket webhook capture error:', e);
+            });
           }
         }
       } else if (eventType === 'PAYMENT_FAILED_WEBHOOK' || paymentStatus === 'FAILED') {
@@ -1684,6 +1796,199 @@ app.post('/api/store-settings', requireAdmin, async (req, res) => {
   } catch (err: any) {
     console.error('[Settings POST Error]', err);
     res.status(500).json({ error: err.message || 'Failed to save store setting.' });
+  }
+});
+
+// ─── Shiprocket Shipping Endpoints ────────────────────────────────────────
+
+// 1. Check Delivery Serviceability & Estimated Delivery Date (Product Detail Page)
+app.get('/api/shipping/check-delivery', async (req, res) => {
+  try {
+    const pincode = String(req.query.pincode || '').trim();
+    const weight = Number(req.query.weight) || 0.5;
+    const cod = req.query.cod === 'true' || req.query.cod === '1';
+
+    if (!pincode || !/^\d{6}$/.test(pincode)) {
+      res.status(400).json({ success: false, error: 'Please enter a valid 6-digit Indian pincode.' });
+      return;
+    }
+
+    const result = await checkDeliveryServiceability({
+      deliveryPincode: pincode,
+      weightInKg: weight,
+      cod,
+    });
+
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    console.error('[Shiprocket Check Delivery Error]', err);
+    res.status(500).json({ success: false, error: err.message || 'Failed to check delivery serviceability.' });
+  }
+});
+
+// 2. Calculate Shipping Rates & Verify Serviceability (Cart & Checkout Pages)
+app.post('/api/shipping/calculate-rates', async (req, res) => {
+  try {
+    const { pincode, items, subtotal } = req.body || {};
+    const cleanPincode = String(pincode || '').trim();
+
+    if (!cleanPincode || !/^\d{6}$/.test(cleanPincode)) {
+      res.status(400).json({ success: false, error: 'Valid 6-digit pincode is required.' });
+      return;
+    }
+
+    const totalCount = Array.isArray(items)
+      ? items.reduce((sum: number, itm: any) => sum + (Number(itm.quantity) || 1), 0)
+      : 1;
+    const weight = Math.max(0.5, Number((totalCount * 0.4).toFixed(2)));
+
+    const result = await checkDeliveryServiceability({
+      deliveryPincode: cleanPincode,
+      weightInKg: weight,
+    });
+
+    if (!result.isServiceable) {
+      res.json({
+        success: true,
+        isServiceable: false,
+        pincode: cleanPincode,
+        message: 'Currently delivery is not available for this pincode.',
+        shippingFee: 0,
+      });
+      return;
+    }
+
+    // The Western Store offers Free Boutique Shipping on prepaid orders across India!
+    const rawCourierFee = result.cheapestRate || 75;
+    const isFreeShipping = true; // Prepaid complimentary shipping
+    const shippingFee = isFreeShipping ? 0 : rawCourierFee;
+
+    res.json({
+      success: true,
+      isServiceable: true,
+      pincode: result.deliveryPincode,
+      estimatedDeliveryDate: result.estimatedDeliveryDate,
+      estimatedDays: result.estimatedDays,
+      recommendedCourier: result.recommendedCourier,
+      courierFee: rawCourierFee,
+      shippingFee,
+      isFreeShipping,
+      city: result.city,
+      state: result.state,
+      couriers: result.couriers,
+    });
+  } catch (err: any) {
+    console.error('[Shiprocket Calculate Rates Error]', err);
+    res.status(500).json({ success: false, error: err.message || 'Failed to calculate shipping rates.' });
+  }
+});
+
+// 3. Live Tracking Webhook (Shiprocket pushes status updates when AWB assigned / dispatched / delivered)
+app.post('/api/shipping/webhook', async (req, res) => {
+  try {
+    const event = req.body || {};
+    console.log('📦 [Shiprocket Webhook Received]:', JSON.stringify(event));
+
+    const orderId = event.order_id || event.channel_order_id;
+    const awb = event.awb || event.awb_code;
+    const courierName = event.courier_name;
+    const currentStatus = String(event.current_status || '').toUpperCase();
+
+    if (!orderId && !awb) {
+      res.status(200).send('IGNORED');
+      return;
+    }
+
+    if (supabase) {
+      const orFilters: string[] = [];
+      if (orderId) {
+        const cleanId = String(orderId).replace(/_/g, '-');
+        orFilters.push(`order_number.eq.${orderId}`, `order_number.eq.${cleanId}`);
+      }
+      if (awb) {
+        orFilters.push(`tracking_number.eq.${awb}`);
+      }
+
+      const { data: matchedOrder } = await supabase
+        .from('orders')
+        .select('*')
+        .or(orFilters.join(','))
+        .maybeSingle();
+
+      if (matchedOrder) {
+        const history = Array.isArray(matchedOrder.status_history) ? matchedOrder.status_history : [];
+        let mappedStatus = matchedOrder.status;
+
+        if (['DELIVERED'].includes(currentStatus)) {
+          mappedStatus = 'Delivered';
+        } else if (['SHIPPED', 'IN TRANSIT', 'OUT FOR DELIVERY', 'PICKED UP'].includes(currentStatus)) {
+          mappedStatus = 'Shipped';
+        }
+
+        const trackingUrl = awb ? `https://shiprocket.co/tracking/${awb}` : matchedOrder.tracking_link;
+
+        history.push({
+          status: mappedStatus,
+          timestamp: new Date().toISOString(),
+          note: `Shiprocket update: ${event.current_status || 'In Transit'} ${courierName ? `via ${courierName}` : ''}`,
+        });
+
+        const updates: any = {
+          status: mappedStatus,
+          status_history: history,
+          updated_at: new Date().toISOString(),
+        };
+
+        if (courierName) updates.courier_name = courierName;
+        if (awb) {
+          updates.tracking_number = awb;
+          updates.tracking_link = trackingUrl;
+        }
+
+        await supabase.from('orders').update(updates).eq('id', matchedOrder.id);
+        console.log(`✅ [Shiprocket Webhook] Updated order ${matchedOrder.order_number} to status: ${mappedStatus}`);
+      }
+    }
+
+    res.status(200).json({ success: true });
+  } catch (err: any) {
+    console.error('[Shiprocket Webhook Error]', err);
+    res.status(200).send('ERROR');
+  }
+});
+
+// 4. Live Tracking Query (Fetches real-time tracking for an order by order number or AWB)
+app.get('/api/shipping/live-track/:identifier', async (req, res) => {
+  try {
+    const { identifier } = req.params;
+    const cleanId = (identifier || '').trim();
+
+    if (!cleanId) {
+      res.status(400).json({ success: false, error: 'Identifier is required.' });
+      return;
+    }
+
+    let awbOrId = cleanId;
+
+    // Check if identifier is an order number in Supabase
+    if (supabase) {
+      const cleanOrderNum = cleanId.replace(/_/g, '-');
+      const { data: order } = await supabase
+        .from('orders')
+        .select('tracking_number, courier_name, tracking_link, status')
+        .or(`order_number.eq.${cleanId},order_number.eq.${cleanOrderNum},id.eq.${cleanId}`)
+        .maybeSingle();
+
+      if (order && order.tracking_number) {
+        awbOrId = order.tracking_number;
+      }
+    }
+
+    const trackingResult = await getShiprocketTracking(awbOrId);
+    res.json(trackingResult);
+  } catch (err: any) {
+    console.error('[Shiprocket Live Track Error]', err);
+    res.status(500).json({ success: false, error: err.message || 'Failed to fetch live tracking.' });
   }
 });
 

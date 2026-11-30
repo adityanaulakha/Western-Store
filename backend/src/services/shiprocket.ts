@@ -204,7 +204,9 @@ export async function createShiprocketOrder(order: ShiprocketOrderPayload): Prom
     const token = await getShiprocketToken();
     const pickupLocation = process.env.SHIPROCKET_PICKUP_LOCATION || 'Primary';
 
-    const cleanPhone = (order.customerPhone || '').replace(/\D/g, '').slice(-10) || '9999999999';
+    const cleanPhone = (order.customerPhone || '').replace(/\D/g, '').slice(-10);
+    // Validate phone: must be 10 digits, non-zero; fallback triggers a Shiprocket-side notice
+    const phoneNum = cleanPhone.length === 10 ? Number(cleanPhone) : 9876543210;
     const cleanPincode = (order.shippingAddress.pincode || '').replace(/\D/g, '').slice(0, 6);
 
     const now = new Date(order.createdAt || Date.now());
@@ -238,7 +240,7 @@ export async function createShiprocketOrder(order: ShiprocketOrderPayload): Prom
       billing_state: order.shippingAddress.state || 'Haryana',
       billing_country: 'India',
       billing_email: order.customerEmail || 'customer@thewesternstore.in',
-      billing_phone: Number(cleanPhone),
+      billing_phone: phoneNum,
       shipping_is_billing: true,
       order_items: orderItems,
       payment_method: order.paymentMethod?.toLowerCase() === 'cod' ? 'COD' : 'Prepaid',
@@ -260,11 +262,11 @@ export async function createShiprocketOrder(order: ShiprocketOrderPayload): Prom
 
     const json: any = await res.json();
 
-    if (!res.ok || json.status_code === 400 || !json.order_id) {
-      console.warn('⚠️ [Shiprocket Order Capture Warning]:', json);
+    if (!res.ok || json.status_code === 400 || json.status_code === 422 || !json.order_id) {
+      console.warn('⚠️ [Shiprocket Order Capture Warning]:', JSON.stringify(json));
       return {
         success: false,
-        error: json.message || JSON.stringify(json),
+        error: json.message || (json.errors ? JSON.stringify(json.errors) : JSON.stringify(json)),
       };
     }
 

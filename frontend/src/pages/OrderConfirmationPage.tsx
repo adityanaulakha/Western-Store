@@ -47,6 +47,8 @@ export const OrderConfirmationPage: React.FC = () => {
     return null;
   });
 
+  // If order arrived via location.state, it was already verified in CheckoutPage — no need to re-verify
+  const arrivedFromCheckout = Boolean((location.state as any)?.order);
   const [isVerifying, setIsVerifying] = useState(false);
   const [copiedAwb, setCopiedAwb] = useState<string | null>(null);
 
@@ -60,10 +62,11 @@ export const OrderConfirmationPage: React.FC = () => {
     }
 
     // 2. Authoritative verification with backend (especially on 3DS browser redirect)
+    // Skip if order already came from checkout (payment was verified inline)
     const targetToVerify = cfOrderIdParam || orderId;
     const backendUrl = getBackendUrl();
 
-    if (targetToVerify) {
+    if (targetToVerify && !arrivedFromCheckout) {
       setIsVerifying(true);
 
       fetch(`${backendUrl}/api/payments/verify`, {

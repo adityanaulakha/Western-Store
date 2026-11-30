@@ -637,10 +637,6 @@ export const CheckoutPage: React.FC = () => {
                   <span>Subtotal</span>
                   <span className="font-bold text-[#242120]">₹{activeSubtotal.toLocaleString('en-IN')}</span>
                 </div>
-                <div className="flex justify-between items-center">
-                  <span>Standard Shipping</span>
-                  <span className="font-semibold text-emerald-700">Free across India</span>
-                </div>
                 <div className="flex justify-between">
                   <span>Estimated Dispatch</span>
                   <span className="font-semibold text-[#242120]">Within 24-48 Hours</span>

@@ -24,6 +24,10 @@
 
 ### Payments & Checkout
 - [x] **Cashfree Payments PG Integration** — Migrated from Razorpay to Cashfree Payments using `cashfree-pg` (v6.0.6) backend SDK and Cashfree.js (v3) Drop-in Web SDK. All references to Razorpay fully removed from production code.
+- [x] **Dynamic Live Shipping Rates** — Integrated Shiprocket serviceability to fetch live courier rates and add to payable checkout total (`subtotal + shippingFee`).
+- [x] **Saved Address Book at Checkout** — Repeat customers can pick from previous delivery addresses or enter a new one.
+- [x] **Automatic PIN Code to City/State Resolution** — Auto-detects district and state from 6-digit Indian PIN code across checkout, WhatsApp modal, and account page.
+- [x] **Automatic Shiprocket Fulfillment Capture** — Auto-captures paid orders into Shiprocket with verified customer address and dynamic pickup location.
 - [x] **Server-Side Authoritative Verification** — `POST /api/payments/verify` verifies status directly with Cashfree (`cashfree.PGFetchOrder`); never relies on client-side state alone.
 - [x] **Webhook Replay Protection** — Rejects webhooks with `x-webhook-timestamp` older than 300 seconds (5-minute window) to prevent replay exploits.
 - [x] **Idempotent Webhook Processing** — Signature verification via `cashfree.PGVerifyWebhookSignature`, idempotent status updates, and single-execution inventory decrements.

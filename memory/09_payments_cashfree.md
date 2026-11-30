@@ -31,8 +31,8 @@ Customer → Checkout Page
 
 ### `POST /api/payments/create-order`
 - Creates a Cashfree order via `cashfree.PGCreateOrder({ order_id, order_amount, order_currency, customer_details, order_meta, order_note })`.
-- Amount is in **Rupees** (decimal), never paise.
-- Returns `{ success: true, orderId, orderNumber, cfOrderId, paymentSessionId, amount, currency }`.
+- Amount is in **Rupees** (decimal), never paise. Includes subtotal + live Shiprocket shipping fee (`finalOrderTotal`).
+- Returns `{ success: true, orderId, orderNumber, cfOrderId, paymentSessionId, amount: finalOrderTotal, currency }`.
 - In case credentials are not configured, returns 503 with code `CASHFREE_NOT_CONFIGURED`.
 
 ### `POST /api/payments/verify`

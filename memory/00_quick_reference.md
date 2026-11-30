@@ -92,8 +92,11 @@ curl http://localhost:4000/api/health
 ---
 
 ## 💳 Checkout & Ordering Rules
-- **Pure Cashfree Checkout:** WhatsApp order redirection is completely removed. Orders are placed **only through Cashfree** (Cards, UPI, NetBanking).
-- **PDP Action Buttons:** Strictly **only "Buy Now"** and **"Add to Shopping Bag / Cart"** buttons on Product Detail Pages. No WhatsApp inquiry buttons.
+- **Pure Cashfree Checkout:** Orders are placed through Cashfree (Cards, UPI, NetBanking).
+- **Dynamic Real-Time Shipping:** Live courier shipping rates calculated via Shiprocket API based on parcel weight and delivery PIN code; added directly to payable total.
+- **Pincode Auto-Resolution:** 6-digit Indian PIN codes automatically populate City and State via postal lookup (no manual entry required).
+- **Saved Address Selector:** Repeat buyers can select from saved delivery addresses or enter a new address at checkout.
+- **PDP Action Buttons:** Strictly **only "Buy Now"** and **"Add to Shopping Bag / Cart"** buttons on Product Detail Pages.
 - **Admin Catalog:** Products and categories mutations use authenticated Express backend endpoints (`POST/PUT/DELETE /api/admin/products`, `POST/PUT/DELETE /api/admin/categories`) with service_role access to bypass client anon RLS restrictions.
 
 ---

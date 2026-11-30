@@ -943,6 +943,34 @@ app.post('/api/payments/create-order', orderCreateLimiter, async (req, res) => {
       return;
     }
 
+    // Calculate live Shiprocket shipping charge
+    let shippingFee = 0;
+    try {
+      const cleanPincode = String(pincode || formData?.pincode || '').replace(/\D/g, '').slice(0, 6);
+      if (cleanPincode.length === 6) {
+        const totalItemsCount = validatedItems.reduce((sum, itm) => sum + (itm.quantity || 1), 0);
+        const weight = Math.max(0.5, Number((totalItemsCount * 0.4).toFixed(2)));
+        const serviceability = await checkDeliveryServiceability({
+          deliveryPincode: cleanPincode,
+          weightInKg: weight,
+        });
+        if (serviceability.isServiceable && serviceability.cheapestRate) {
+          shippingFee = Math.round(Number(serviceability.cheapestRate));
+        } else if (req.body.shippingFee && Number(req.body.shippingFee) > 0) {
+          shippingFee = Math.round(Number(req.body.shippingFee));
+        }
+      } else if (req.body.shippingFee && Number(req.body.shippingFee) > 0) {
+        shippingFee = Math.round(Number(req.body.shippingFee));
+      }
+    } catch (shippingErr) {
+      console.warn('[Create Order Shipping Calculation Notice]', shippingErr);
+      if (req.body.shippingFee && Number(req.body.shippingFee) > 0) {
+        shippingFee = Math.round(Number(req.body.shippingFee));
+      }
+    }
+
+    const finalOrderTotal = Number((calculatedSubtotal + shippingFee).toFixed(2));
+
     const orderNumber = resolveOrderNumber(clientOrderNumber);
     const newOrderId = orderId || generateOrderId();
     const isUuid = userId ? /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) : false;
@@ -972,7 +1000,7 @@ app.post('/api/payments/create-order', orderCreateLimiter, async (req, res) => {
     // Create Cashfree Order (Rupees, decimal — NO paise multiplication)
     const cfResponse = await cashfree.PGCreateOrder({
       order_id: cfOrderId,
-      order_amount: Number(calculatedSubtotal.toFixed(2)),
+      order_amount: finalOrderTotal,
       order_currency: 'INR',
       customer_details: {
         customer_id: customerId,
@@ -1004,7 +1032,9 @@ app.post('/api/payments/create-order', orderCreateLimiter, async (req, res) => {
         state: formData.state || '',
         notes: formData.notes || '',
       },
-      total_amount: calculatedSubtotal,
+      subtotal: calculatedSubtotal,
+      shipping_fee: shippingFee,
+      total_amount: finalOrderTotal,
       status: 'Pending Payment',
       payment_method: 'cashfree',
       payment_status: 'awaiting_payment',
@@ -1858,10 +1888,10 @@ app.post('/api/shipping/calculate-rates', async (req, res) => {
       return;
     }
 
-    // The Western Store offers Free Boutique Shipping on prepaid orders across India!
-    const rawCourierFee = result.cheapestRate || 75;
-    const isFreeShipping = true; // Prepaid complimentary shipping
-    const shippingFee = isFreeShipping ? 0 : rawCourierFee;
+    // Live Shiprocket courier shipping charge based on delivery pincode and parcel weight
+    const rawCourierFee = Math.round(Number(result.cheapestRate || 75));
+    const isFreeShipping = false;
+    const shippingFee = rawCourierFee;
 
     res.json({
       success: true,

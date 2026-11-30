@@ -63,6 +63,9 @@ export const CheckoutPage: React.FC = () => {
     ? buyNowItem.price * buyNowItem.quantity
     : cartSubtotal;
 
+  const currentShippingFee = Number(shippingEstimate?.shippingFee || 0);
+  const totalPayable = activeSubtotal + currentShippingFee;
+
   // Saved Addresses State
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() => {
     return loadSavedAddresses(currentUser?.id);
@@ -311,6 +314,7 @@ export const CheckoutPage: React.FC = () => {
         orderId,
         orderNumber,
         isBuyNow,
+        shippingFee: currentShippingFee,
       }),
     });
 
@@ -350,8 +354,8 @@ export const CheckoutPage: React.FC = () => {
         product: item.product,
       })),
       subtotal: activeSubtotal,
-      shippingFee: 0,
-      total: activeSubtotal,
+      shippingFee: currentShippingFee,
+      total: totalPayable,
       paymentMethod: 'cashfree' as const,
       status: 'Paid' as const,
     };
@@ -867,7 +871,7 @@ export const CheckoutPage: React.FC = () => {
               ) : (
                 <>
                   <Lock className="w-4 h-4 text-[#E6C280]" />
-                  <span>Pay ₹{activeSubtotal.toLocaleString('en-IN')} via Cashfree</span>
+                  <span>Pay ₹{totalPayable.toLocaleString('en-IN')} via Cashfree</span>
                 </>
               )}
             </button>
@@ -915,6 +919,18 @@ export const CheckoutPage: React.FC = () => {
                   <span>Subtotal</span>
                   <span className="font-bold text-[#242120]">₹{activeSubtotal.toLocaleString('en-IN')}</span>
                 </div>
+                <div className="flex justify-between items-center">
+                  <span>Shipping Charges</span>
+                  {isCheckingShipping ? (
+                    <span className="text-[11px] text-[#736B63] flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin text-[#721B29]" /> Calculating...
+                    </span>
+                  ) : currentShippingFee > 0 ? (
+                    <span className="font-bold text-[#242120]">₹{currentShippingFee.toLocaleString('en-IN')}</span>
+                  ) : (
+                    <span className="text-[11px] text-[#8C8276]">Calculated via PIN</span>
+                  )}
+                </div>
                 <div className="flex justify-between">
                   <span>Estimated Dispatch</span>
                   <span className="font-semibold text-[#242120]">Within 24-48 Hours</span>
@@ -950,7 +966,7 @@ export const CheckoutPage: React.FC = () => {
 
                 <div className="pt-3 border-t border-[#EAE4D9] flex justify-between font-bold text-base text-[#242120]">
                   <span>Total Payable</span>
-                  <span className="text-[#721B29]">₹{activeSubtotal.toLocaleString('en-IN')}</span>
+                  <span className="text-[#721B29]">₹{totalPayable.toLocaleString('en-IN')}</span>
                 </div>
               </div>
 

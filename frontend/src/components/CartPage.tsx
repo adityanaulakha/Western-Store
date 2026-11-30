@@ -208,13 +208,13 @@ export const CartPage: React.FC = () => {
                       ₹{cartSubtotal.toLocaleString('en-IN')}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span>Standard Shipping</span>
-                    <span className="text-emerald-800 font-medium">Free across India</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>International Courier</span>
-                    <span className="text-[#8C8276]">Available on Request</span>
+                  <div className="flex justify-between items-center">
+                    <span>Shipping Charges</span>
+                    <span className="font-semibold text-[#242120]">
+                      {cachedEstimate?.shippingFee && Number(cachedEstimate.shippingFee) > 0
+                        ? `₹${Number(cachedEstimate.shippingFee).toLocaleString('en-IN')}`
+                        : 'Calculated at checkout'}
+                    </span>
                   </div>
 
                   {cachedEstimate?.estimatedDeliveryDate && (
@@ -229,7 +229,7 @@ export const CartPage: React.FC = () => {
                   <div className="pt-3 border-t border-[#F0EBE1] flex justify-between items-baseline">
                     <span className="font-serif text-base font-bold text-[#242120]">Estimated Total</span>
                     <span className="font-sans text-2xl font-bold text-[#721B29]">
-                      ₹{cartSubtotal.toLocaleString('en-IN')}
+                      ₹{(cartSubtotal + Number(cachedEstimate?.shippingFee || 0)).toLocaleString('en-IN')}
                     </span>
                   </div>
                 </div>

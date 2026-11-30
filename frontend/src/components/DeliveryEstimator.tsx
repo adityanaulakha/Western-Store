@@ -177,7 +177,7 @@ export const DeliveryEstimator: React.FC<DeliveryEstimatorProps> = ({
           )}
 
           <p className="text-[10px] text-[#736B63]">
-            Dispatches directly from our Kurukshetra boutique.
+            Estimated dispatch within 24–48 hours directly from our boutique.
           </p>
         </form>
       ) : (
@@ -211,7 +211,7 @@ export const DeliveryEstimator: React.FC<DeliveryEstimatorProps> = ({
               {/* Service Badges */}
               <div className="flex flex-wrap gap-1.5 pt-0.5">
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded text-[10px] font-bold">
-                  ✓ Free Boutique Shipping
+                  {estimate.cheapestRate ? `Shipping: ₹${estimate.cheapestRate}` : 'Express Courier Available'}
                 </span>
                 {estimate.codAvailable && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-amber-50 text-amber-900 border border-amber-200 rounded text-[10px] font-medium">

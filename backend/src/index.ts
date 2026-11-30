@@ -14,7 +14,6 @@ import {
   checkDeliveryServiceability,
   createShiprocketOrder,
   getShiprocketTracking,
-  DEFAULT_STORE_PINCODE,
 } from './services/shiprocket.js';
 
 // ─── Environment Startup Verification ─────────────────────────────────────
@@ -1067,7 +1066,7 @@ app.post('/api/payments/create-order', orderCreateLimiter, async (req, res) => {
       orderNumber,
       cfOrderId,
       paymentSessionId,
-      amount: calculatedSubtotal,
+      amount: finalOrderTotal,
       currency: 'INR',
     });
   } catch (err: any) {
@@ -1888,10 +1887,20 @@ app.post('/api/shipping/calculate-rates', async (req, res) => {
       return;
     }
 
+    if (!result.cheapestRate || result.cheapestRate <= 0) {
+      res.json({
+        success: true,
+        isServiceable: false,
+        pincode: cleanPincode,
+        message: 'Live courier delivery rate could not be calculated for this destination.',
+        shippingFee: null,
+      });
+      return;
+    }
+
     // Live Shiprocket courier shipping charge based on delivery pincode and parcel weight
-    const rawCourierFee = Math.round(Number(result.cheapestRate || 75));
+    const shippingFee = Math.round(Number(result.cheapestRate));
     const isFreeShipping = false;
-    const shippingFee = rawCourierFee;
 
     res.json({
       success: true,
@@ -1900,7 +1909,7 @@ app.post('/api/shipping/calculate-rates', async (req, res) => {
       estimatedDeliveryDate: result.estimatedDeliveryDate,
       estimatedDays: result.estimatedDays,
       recommendedCourier: result.recommendedCourier,
-      courierFee: rawCourierFee,
+      courierFee: shippingFee,
       shippingFee,
       isFreeShipping,
       city: result.city,

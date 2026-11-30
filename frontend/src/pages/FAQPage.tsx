@@ -18,8 +18,8 @@ const FAQS: { q: string; a: React.ReactNode }[] = [
     ),
   },
   {
-    q: 'Is shipping free?',
-    a: 'Yes. Prepaid online orders currently ship free across India from our Kurukshetra boutique. Delivery timelines vary by destination (typically 3–7 business days after dispatch).',
+    q: 'How are shipping charges calculated?',
+    a: 'Shipping charges are calculated in real time during checkout based on your delivery PIN code and package weight via our Shiprocket logistics network. Real-time rates and estimated delivery dates are displayed before payment.',
   },
   {
     q: 'How do I track my order?',

@@ -75,8 +75,7 @@ export const ShippingPolicyPage: React.FC = () => {
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-[#FDFBF7] border border-[#EAE4D9]">
               <Truck className="w-4 h-4 text-[#721B29] shrink-0 mt-0.5" />
               <p className="text-xs leading-relaxed">
-                <strong>Shipping charges:</strong> Prepaid online orders currently ship{' '}
-                <strong>free across India</strong> from our Kurukshetra boutique. Delivery timelines vary by destination
+                <strong>Shipping charges:</strong> Shipping rates are calculated in real time during checkout based on your destination PIN code and parcel weight using our Shiprocket logistics network. Delivery timelines vary by destination
                 (typically 3–7 business days after dispatch for major cities).
               </p>
             </div>

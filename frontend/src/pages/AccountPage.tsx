@@ -125,7 +125,7 @@ export const AccountPage: React.FC = () => {
       phone: profile.phone,
       address: '',
       city: '',
-      state: 'Haryana',
+      state: '',
       pincode: '',
       isDefault: false,
     });

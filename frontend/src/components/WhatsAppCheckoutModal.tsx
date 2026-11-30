@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { useNavigate } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { STORE_INFO } from '../data/mockData';
+import { lookupPincode } from '../utils/customerProfile';
 import { X, Send, ShieldCheck, ShoppingBag, MapPin, Phone, User, CheckCircle2, Package } from 'lucide-react';
 import { UserAvatar } from './common/UserAvatar';
 
@@ -25,11 +26,27 @@ export const WhatsAppCheckoutModal: React.FC = () => {
     phone: '',
     email: currentUser?.email || '',
     address: '',
-    pincode: '136118',
-    city: 'Kurukshetra',
-    state: 'Haryana',
+    pincode: '',
+    city: '',
+    state: '',
     notes: '',
   });
+
+  // Auto-detect city & state from Indian 6-digit PIN code
+  React.useEffect(() => {
+    const pin = (formData.pincode || '').replace(/\D/g, '').slice(0, 6);
+    if (pin.length === 6) {
+      lookupPincode(pin).then((res) => {
+        if (res) {
+          setFormData((f) => ({
+            ...f,
+            city: res.city || f.city,
+            state: res.state || f.state,
+          }));
+        }
+      });
+    }
+  }, [formData.pincode]);
 
   // Update formData when currentUser changes
   React.useEffect(() => {
@@ -285,7 +302,7 @@ export const WhatsAppCheckoutModal: React.FC = () => {
                   <input
                     type="text"
                     required
-                    placeholder="136118"
+                    placeholder="PIN Code"
                     value={formData.pincode}
                     onChange={(e) => setFormData({ ...formData, pincode: e.target.value })}
                     className="w-full px-2.5 py-2 bg-white border border-[#D9CEBF] rounded-sm text-xs text-[#242120] focus:outline-none focus:border-[#721B29]"
@@ -296,7 +313,7 @@ export const WhatsAppCheckoutModal: React.FC = () => {
                   <input
                     type="text"
                     required
-                    placeholder="Kurukshetra"
+                    placeholder="Auto-detected"
                     value={formData.city}
                     onChange={(e) => setFormData({ ...formData, city: e.target.value })}
                     className="w-full px-2.5 py-2 bg-white border border-[#D9CEBF] rounded-sm text-xs text-[#242120] focus:outline-none focus:border-[#721B29]"
@@ -307,7 +324,7 @@ export const WhatsAppCheckoutModal: React.FC = () => {
                   <input
                     type="text"
                     required
-                    placeholder="Haryana"
+                    placeholder="Auto-detected"
                     value={formData.state}
                     onChange={(e) => setFormData({ ...formData, state: e.target.value })}
                     className="w-full px-2.5 py-2 bg-white border border-[#D9CEBF] rounded-sm text-xs text-[#242120] focus:outline-none focus:border-[#721B29]"

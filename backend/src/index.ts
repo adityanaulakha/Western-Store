@@ -942,8 +942,9 @@ app.post('/api/payments/create-order', orderCreateLimiter, async (req, res) => {
       return;
     }
 
-    // Calculate live Shiprocket shipping charge
-    let shippingFee = 0;
+    // Calculate live Shiprocket shipping charge authoritatively on server
+    const FALLBACK_SHIPPING_FEE = Number(process.env.DEFAULT_SHIPPING_FEE || 99);
+    let shippingFee = FALLBACK_SHIPPING_FEE;
     try {
       const cleanPincode = String(pincode || formData?.pincode || '').replace(/\D/g, '').slice(0, 6);
       if (cleanPincode.length === 6) {
@@ -953,19 +954,17 @@ app.post('/api/payments/create-order', orderCreateLimiter, async (req, res) => {
           deliveryPincode: cleanPincode,
           weightInKg: weight,
         });
-        if (serviceability.isServiceable && serviceability.cheapestRate) {
+        if (serviceability.isServiceable && serviceability.cheapestRate && serviceability.cheapestRate > 0) {
           shippingFee = Math.round(Number(serviceability.cheapestRate));
-        } else if (req.body.shippingFee && Number(req.body.shippingFee) > 0) {
-          shippingFee = Math.round(Number(req.body.shippingFee));
+        } else {
+          shippingFee = FALLBACK_SHIPPING_FEE;
         }
-      } else if (req.body.shippingFee && Number(req.body.shippingFee) > 0) {
-        shippingFee = Math.round(Number(req.body.shippingFee));
+      } else {
+        shippingFee = FALLBACK_SHIPPING_FEE;
       }
     } catch (shippingErr) {
       console.warn('[Create Order Shipping Calculation Notice]', shippingErr);
-      if (req.body.shippingFee && Number(req.body.shippingFee) > 0) {
-        shippingFee = Math.round(Number(req.body.shippingFee));
-      }
+      shippingFee = FALLBACK_SHIPPING_FEE;
     }
 
     const finalOrderTotal = Number((calculatedSubtotal + shippingFee).toFixed(2));

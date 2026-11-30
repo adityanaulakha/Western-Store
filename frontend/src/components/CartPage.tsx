@@ -36,6 +36,11 @@ export const CartPage: React.FC = () => {
     }
   })();
 
+  const cachedShippingFee = (() => {
+    const fee = Number(cachedEstimate?.shippingFee);
+    return Number.isFinite(fee) && fee > 0 ? fee : 0;
+  })();
+
   return (
     <>
       <SEOHead title="Shopping Bag" description="Review your selected items and proceed to secure checkout." noIndex />
@@ -211,8 +216,8 @@ export const CartPage: React.FC = () => {
                   <div className="flex justify-between items-center">
                     <span>Shipping Charges</span>
                     <span className="font-semibold text-[#242120]">
-                      {cachedEstimate?.shippingFee && Number(cachedEstimate.shippingFee) > 0
-                        ? `₹${Number(cachedEstimate.shippingFee).toLocaleString('en-IN')}`
+                      {cachedShippingFee > 0
+                        ? `₹${cachedShippingFee.toLocaleString('en-IN')}`
                         : 'Calculated at checkout'}
                     </span>
                   </div>
@@ -229,7 +234,7 @@ export const CartPage: React.FC = () => {
                   <div className="pt-3 border-t border-[#F0EBE1] flex justify-between items-baseline">
                     <span className="font-serif text-base font-bold text-[#242120]">Estimated Total</span>
                     <span className="font-sans text-2xl font-bold text-[#721B29]">
-                      ₹{(cartSubtotal + Number(cachedEstimate?.shippingFee || 0)).toLocaleString('en-IN')}
+                      ₹{(cartSubtotal + cachedShippingFee).toLocaleString('en-IN')}
                     </span>
                   </div>
                 </div>

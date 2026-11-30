@@ -63,9 +63,6 @@ export const CheckoutPage: React.FC = () => {
     ? buyNowItem.price * buyNowItem.quantity
     : cartSubtotal;
 
-  const currentShippingFee = Number(shippingEstimate?.shippingFee || 0);
-  const totalPayable = activeSubtotal + currentShippingFee;
-
   // Saved Addresses State
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() => {
     return loadSavedAddresses(currentUser?.id);
@@ -98,6 +95,14 @@ export const CheckoutPage: React.FC = () => {
     }
   });
   const [isCheckingShipping, setIsCheckingShipping] = useState(false);
+
+  const currentShippingFee = (() => {
+    const fee = Number(shippingEstimate?.shippingFee);
+    return Number.isFinite(fee) && fee > 0 ? fee : 0;
+  })();
+  const totalPayable = activeSubtotal + currentShippingFee;
+
+  const hasInitializedAddressRef = React.useRef(false);
 
   // Hydrate saved addresses from storage, profile, and previous orders
   useEffect(() => {
@@ -132,31 +137,34 @@ export const CheckoutPage: React.FC = () => {
 
     setSavedAddresses(addresses);
 
-    if (addresses.length > 0) {
-      const defaultOrFirst = addresses.find((a) => a.isDefault) || addresses[0];
-      setSelectedAddressId(defaultOrFirst.id);
-      setIsEditingAddress(false);
-      setFormData((prev) => ({
-        ...prev,
-        name: defaultOrFirst.name || prev.name,
-        phone: defaultOrFirst.phone || prev.phone,
-        address: defaultOrFirst.address || prev.address,
-        city: defaultOrFirst.city || '',
-        state: defaultOrFirst.state || '',
-        pincode: defaultOrFirst.pincode || '',
-      }));
-    } else {
-      setSelectedAddressId('new');
-      setIsEditingAddress(true);
-      if (currentUser?.id) {
-        const profile = loadCustomerProfile(currentUser.id);
-        if (profile) {
-          setFormData((prev) => ({
-            ...prev,
-            name: profile.name || prev.name,
-            phone: profile.phone || prev.phone,
-            email: profile.email || prev.email,
-          }));
+    if (!hasInitializedAddressRef.current) {
+      hasInitializedAddressRef.current = true;
+      if (addresses.length > 0) {
+        const defaultOrFirst = addresses.find((a) => a.isDefault) || addresses[0];
+        setSelectedAddressId(defaultOrFirst.id);
+        setIsEditingAddress(false);
+        setFormData((prev) => ({
+          ...prev,
+          name: defaultOrFirst.name || prev.name,
+          phone: defaultOrFirst.phone || prev.phone,
+          address: defaultOrFirst.address || prev.address,
+          city: defaultOrFirst.city || '',
+          state: defaultOrFirst.state || '',
+          pincode: defaultOrFirst.pincode || '',
+        }));
+      } else {
+        setSelectedAddressId('new');
+        setIsEditingAddress(true);
+        if (currentUser?.id) {
+          const profile = loadCustomerProfile(currentUser.id);
+          if (profile) {
+            setFormData((prev) => ({
+              ...prev,
+              name: profile.name || prev.name,
+              phone: profile.phone || prev.phone,
+              email: profile.email || prev.email,
+            }));
+          }
         }
       }
     }

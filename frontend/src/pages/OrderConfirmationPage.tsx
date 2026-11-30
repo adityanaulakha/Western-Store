@@ -96,9 +96,9 @@ export const OrderConfirmationPage: React.FC = () => {
               state: row.shipping_address?.state || row.state || order?.state || '',
               notes: row.notes || row.shipping_address?.notes || order?.notes,
               items: Array.isArray(row.items) && row.items.length > 0 ? row.items : (order?.items || []),
-              subtotal: Number(row.total_amount ?? row.subtotal ?? order?.subtotal ?? row.total ?? 0),
-              shippingFee: 0,
-              total: Number(row.total_amount ?? row.total ?? order?.total ?? row.subtotal ?? 0),
+              subtotal: Number(row.shipping_address?.subtotal ?? (Number(row.total_amount || 0) - Number(row.shipping_address?.shipping_fee || 0)) ?? order?.subtotal ?? 0),
+              shippingFee: Number(row.shipping_address?.shipping_fee ?? order?.shippingFee ?? 0),
+              total: Number(row.total_amount ?? row.total ?? order?.total ?? 0),
               status: (row.status as any) || 'Paid',
               paymentMethod: 'cashfree',
               courierName: row.courier_name,
@@ -335,6 +335,12 @@ export const OrderConfirmationPage: React.FC = () => {
                 <span>Boutique Dispatch</span>
                 <span className="font-semibold text-emerald-800">24 – 48 Hours</span>
               </div>
+              {Number(order?.shippingFee || 0) > 0 && (
+                <div className="flex justify-between text-[#736B63]">
+                  <span>Shipping Charges</span>
+                  <span className="font-semibold text-[#242120]">₹{Number(order?.shippingFee).toLocaleString('en-IN')}</span>
+                </div>
+              )}
               <div className="pt-2 border-t border-[#EAE4D9] flex justify-between font-bold text-sm text-[#242120]">
                 <span>Total Amount</span>
                 <span className="text-[#721B29]">

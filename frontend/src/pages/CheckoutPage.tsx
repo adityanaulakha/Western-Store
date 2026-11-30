@@ -23,9 +23,19 @@ import {
   MapPin,
   Mail,
   Loader2,
+  Plus,
+  Check,
+  Edit2,
 } from 'lucide-react';
 import { CartItem } from '../types';
-import { getDefaultAddress, loadCustomerProfile } from '../utils/customerProfile';
+import {
+  getDefaultAddress,
+  loadCustomerProfile,
+  loadSavedAddresses,
+  addOrderAddress,
+  lookupPincode,
+  SavedAddress,
+} from '../utils/customerProfile';
 import { getBackendUrl } from '../utils/backendUrl';
 
 export const CheckoutPage: React.FC = () => {
@@ -53,14 +63,22 @@ export const CheckoutPage: React.FC = () => {
     ? buyNowItem.price * buyNowItem.quantity
     : cartSubtotal;
 
-  // Form State
+  // Saved Addresses State
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() => {
+    return loadSavedAddresses(currentUser?.id);
+  });
+  const [selectedAddressId, setSelectedAddressId] = useState<string | 'new'>('new');
+  const [isDetectingLocation, setIsDetectingLocation] = useState(false);
+  const [isEditingAddress, setIsEditingAddress] = useState(false);
+
+  // Form State — NO predefined / hardcoded values
   const [formData, setFormData] = useState({
     name: currentUser?.name || '',
     phone: '',
     email: currentUser?.email || '',
     address: '',
     city: '',
-    state: 'Haryana',
+    state: '',
     pincode: '',
     notes: '',
   });
@@ -78,30 +96,79 @@ export const CheckoutPage: React.FC = () => {
   });
   const [isCheckingShipping, setIsCheckingShipping] = useState(false);
 
-  // Prefill from saved profile / default address when logged in
+  // Hydrate saved addresses from storage, profile, and previous orders
   useEffect(() => {
-    if (!currentUser?.id) return;
-    const profile = loadCustomerProfile(currentUser.id);
-    const addr = getDefaultAddress(currentUser.id);
-    setFormData((prev) => ({
-      ...prev,
-      name: addr?.name || profile?.name || currentUser.name || prev.name,
-      phone: addr?.phone || profile?.phone || prev.phone,
-      email: profile?.email || currentUser.email || prev.email,
-      address: addr?.address || prev.address,
-      city: addr?.city || prev.city,
-      state: addr?.state || prev.state,
-      pincode: addr?.pincode || prev.pincode,
-    }));
-  }, [currentUser?.id]);
+    let addresses = loadSavedAddresses(currentUser?.id);
 
-  // Check Shiprocket shipping rates & EDD when 6-digit pincode is present
+    // If past orders exist in history, extract and save their addresses for instant reuse
+    if (orders && orders.length > 0) {
+      let updated = false;
+      orders.forEach((ord) => {
+        const addrText = ord.address || (ord as any).shipping_address?.address || (ord as any).shippingAddress?.address;
+        const pinText = ord.pincode || (ord as any).shipping_address?.pincode || (ord as any).shippingAddress?.pincode;
+        if (addrText && pinText) {
+          addOrderAddress(
+            {
+              name: ord.customerName || (ord as any).customer_name || 'Customer',
+              phone: ord.phone || (ord as any).customer_phone || '',
+              address: addrText,
+              city: ord.city || (ord as any).shipping_address?.city || '',
+              state: ord.state || (ord as any).shipping_address?.state || '',
+              pincode: pinText,
+              label: 'Previous Order Address',
+            },
+            currentUser?.id
+          );
+          updated = true;
+        }
+      });
+      if (updated) {
+        addresses = loadSavedAddresses(currentUser?.id);
+      }
+    }
+
+    setSavedAddresses(addresses);
+
+    if (addresses.length > 0) {
+      const defaultOrFirst = addresses.find((a) => a.isDefault) || addresses[0];
+      setSelectedAddressId(defaultOrFirst.id);
+      setIsEditingAddress(false);
+      setFormData((prev) => ({
+        ...prev,
+        name: defaultOrFirst.name || prev.name,
+        phone: defaultOrFirst.phone || prev.phone,
+        address: defaultOrFirst.address || prev.address,
+        city: defaultOrFirst.city || '',
+        state: defaultOrFirst.state || '',
+        pincode: defaultOrFirst.pincode || '',
+      }));
+    } else {
+      setSelectedAddressId('new');
+      setIsEditingAddress(true);
+      if (currentUser?.id) {
+        const profile = loadCustomerProfile(currentUser.id);
+        if (profile) {
+          setFormData((prev) => ({
+            ...prev,
+            name: profile.name || prev.name,
+            phone: profile.phone || prev.phone,
+            email: profile.email || prev.email,
+          }));
+        }
+      }
+    }
+  }, [currentUser?.id, orders]);
+
+  // Check Shiprocket shipping rates & auto-detect City and State when 6-digit pincode is present
   useEffect(() => {
     const pin = (formData.pincode || '').replace(/\D/g, '').slice(0, 6);
     if (pin.length === 6) {
       let cancelled = false;
       setIsCheckingShipping(true);
+      setIsDetectingLocation(true);
       const backendUrl = getBackendUrl();
+
+      // 1. Fetch Shiprocket serviceability & rates
       fetch(`${backendUrl}/api/shipping/calculate-rates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -115,6 +182,13 @@ export const CheckoutPage: React.FC = () => {
         .then((data) => {
           if (!cancelled && data.success) {
             setShippingEstimate(data);
+            if (data.city || data.state) {
+              setFormData((prev) => ({
+                ...prev,
+                city: data.city || prev.city,
+                state: data.state || prev.state,
+              }));
+            }
             try {
               localStorage.setItem('tws_delivery_pincode', pin);
               localStorage.setItem('tws_cached_delivery_estimate', JSON.stringify(data));
@@ -126,11 +200,30 @@ export const CheckoutPage: React.FC = () => {
           if (!cancelled) setIsCheckingShipping(false);
         });
 
+      // 2. Also run postal API lookup to guarantee City & State resolution even if courier data is partial
+      lookupPincode(pin)
+        .then((res) => {
+          if (!cancelled && res && (res.city || res.state)) {
+            setFormData((prev) => ({
+              ...prev,
+              city: res.city || prev.city,
+              state: res.state || prev.state,
+            }));
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsDetectingLocation(false);
+        });
+
       return () => {
         cancelled = true;
       };
+    } else {
+      if (selectedAddressId === 'new') {
+        setShippingEstimate(null);
+      }
     }
-  }, [formData.pincode, activeItems.length, activeSubtotal]);
+  }, [formData.pincode, activeItems.length, activeSubtotal, selectedAddressId]);
 
   // If user arrives at checkout with 0 items, redirect to cart or shop
   useEffect(() => {
@@ -145,7 +238,52 @@ export const CheckoutPage: React.FC = () => {
     if (errorMessage) setErrorMessage('');
   };
 
+  const handleSelectAddress = (addr: SavedAddress) => {
+    setSelectedAddressId(addr.id);
+    setIsEditingAddress(false);
+    setFormData((prev) => ({
+      ...prev,
+      name: addr.name || prev.name,
+      phone: addr.phone || prev.phone,
+      address: addr.address,
+      city: addr.city,
+      state: addr.state,
+      pincode: addr.pincode,
+    }));
+  };
+
+  const handleAddNewAddress = () => {
+    setSelectedAddressId('new');
+    setIsEditingAddress(true);
+    setFormData((prev) => ({
+      ...prev,
+      address: '',
+      city: '',
+      state: '',
+      pincode: '',
+      notes: '',
+    }));
+    setShippingEstimate(null);
+  };
+
   const handleCashfreePayment = async (orderId: string, orderNumber: string) => {
+    // Save address for future checkouts
+    try {
+      if (formData.address && formData.pincode) {
+        addOrderAddress(
+          {
+            name: formData.name,
+            phone: formData.phone,
+            address: formData.address,
+            city: formData.city,
+            state: formData.state,
+            pincode: formData.pincode,
+            label: 'Delivery Address',
+          },
+          currentUser?.id
+        );
+      }
+    } catch {}
     const configuredMode = import.meta.env.VITE_CASHFREE_MODE?.toLowerCase();
     const cashfreeMode: 'sandbox' | 'production' =
       configuredMode === 'production'
@@ -308,6 +446,22 @@ export const CheckoutPage: React.FC = () => {
       return;
     }
 
+    // Save address immediately so subsequent orders remember it
+    try {
+      addOrderAddress(
+        {
+          name: formData.name.trim(),
+          phone: formData.phone.trim(),
+          address: formData.address.trim(),
+          city: formData.city.trim(),
+          state: formData.state.trim(),
+          pincode: formData.pincode.trim(),
+          label: 'Delivery Address',
+        },
+        currentUser?.id
+      );
+    } catch {}
+
     setIsProcessing(true);
 
     const orderNumber = generateOrderNumber();
@@ -375,149 +529,273 @@ export const CheckoutPage: React.FC = () => {
           <form onSubmit={handleSubmitOrder} className="lg:col-span-7 space-y-6">
             {/* Step 1: Customer & Delivery Details */}
             <div className="bg-white border border-[#EAE4D9] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
-              <div className="flex items-center gap-2 border-b border-[#F4EFE6] pb-3">
-                <div className="w-6 h-6 rounded-full bg-[#721B29] text-white text-xs font-bold flex items-center justify-center">
-                  1
+              <div className="flex items-center justify-between border-b border-[#F4EFE6] pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-6 h-6 rounded-full bg-[#721B29] text-white text-xs font-bold flex items-center justify-center">
+                    1
+                  </div>
+                  <h2 className="font-serif text-base font-bold text-[#242120]">
+                    Shipping & Contact Details
+                  </h2>
                 </div>
-                <h2 className="font-serif text-base font-bold text-[#242120]">
-                  Shipping & Contact Details
-                </h2>
+                {savedAddresses.length > 0 && selectedAddressId !== 'new' && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingAddress(!isEditingAddress)}
+                    className="text-xs font-semibold text-[#721B29] hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>{isEditingAddress ? 'Done Editing' : 'Edit Selected'}</span>
+                  </button>
+                )}
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-[#4A453E] mb-1">
-                    Full Name <span className="text-[#721B29]">*</span>
-                  </label>
-                  <div className="relative">
+              {/* Saved Addresses Selector (shown whenever previous orders or saved addresses exist) */}
+              {savedAddresses.length > 0 && (
+                <div className="space-y-2.5 pb-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#4A453E]">
+                      Select Delivery Address:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddNewAddress}
+                      className={`text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                        selectedAddressId === 'new'
+                          ? 'text-[#721B29] underline'
+                          : 'text-[#721B29] hover:underline'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Deliver to New Address</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {savedAddresses.map((addr) => {
+                      const isSelected = selectedAddressId === addr.id;
+                      return (
+                        <div
+                          key={addr.id}
+                          onClick={() => handleSelectAddress(addr)}
+                          className={`p-3.5 rounded-xl border text-xs cursor-pointer transition-all ${
+                            isSelected
+                              ? 'border-[#721B29] bg-[#FAF8F3] shadow-xs ring-1 ring-[#721B29]'
+                              : 'border-[#EAE4D9] bg-white hover:border-[#D9CEBF]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2 mb-1">
+                            <span className="font-bold text-[#242120] truncate">
+                              {addr.name || 'Saved Address'}
+                            </span>
+                            {isSelected ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#721B29] bg-[#721B29]/10 px-2 py-0.5 rounded-full shrink-0">
+                                <CheckCircle2 className="w-3 h-3" /> Selected
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-[#A39B8F] shrink-0">Use Address</span>
+                            )}
+                          </div>
+                          <p className="text-[#5C544B] leading-relaxed line-clamp-2">
+                            {addr.address}
+                          </p>
+                          <p className="text-[#736B63] mt-1 font-medium">
+                            {addr.city}{addr.state ? `, ${addr.state}` : ''} — <strong className="text-[#242120]">{addr.pincode}</strong>
+                          </p>
+                          {addr.phone && (
+                            <p className="text-[11px] text-[#A39B8F] mt-1">
+                              Phone: {addr.phone}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {/* Add New Address Card */}
+                    <div
+                      onClick={handleAddNewAddress}
+                      className={`p-3.5 rounded-xl border-2 border-dashed text-xs cursor-pointer flex flex-col items-center justify-center text-center transition-all min-h-[96px] ${
+                        selectedAddressId === 'new'
+                          ? 'border-[#721B29] bg-[#FAF8F3] text-[#721B29]'
+                          : 'border-[#D9CEBF] hover:border-[#721B29] text-[#736B63] hover:text-[#721B29]'
+                      }`}
+                    >
+                      <Plus className="w-5 h-5 mb-0.5 text-[#721B29]" />
+                      <span className="font-bold">Add New Address</span>
+                      <span className="text-[10px] text-[#A39B8F]">Deliver to another location</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Address Form Fields (shown when adding new address, editing, or when no saved addresses exist) */}
+              {(selectedAddressId === 'new' || isEditingAddress || savedAddresses.length === 0) && (
+                <div className="space-y-4 pt-2 border-t border-[#F4EFE6]">
+                  {selectedAddressId === 'new' && savedAddresses.length > 0 && (
+                    <div className="text-xs font-bold text-[#721B29] bg-[#721B29]/5 px-3 py-2 rounded-lg border border-[#721B29]/15 flex items-center gap-1.5">
+                      <Plus className="w-4 h-4" />
+                      <span>Enter details for your new delivery address</span>
+                    </div>
+                  )}
+
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-bold text-[#4A453E] mb-1">
+                        Full Name <span className="text-[#721B29]">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          name="name"
+                          required
+                          placeholder="Recipient Full Name"
+                          value={formData.name}
+                          onChange={handleChange}
+                          className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] pl-9"
+                        />
+                        <User className="w-4 h-4 text-[#A39B8F] absolute left-3 top-3" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-[#4A453E] mb-1">
+                        Phone / WhatsApp <span className="text-[#721B29]">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="tel"
+                          name="phone"
+                          required
+                          placeholder="10-digit mobile number"
+                          value={formData.phone}
+                          onChange={handleChange}
+                          className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] pl-9"
+                        />
+                        <Phone className="w-4 h-4 text-[#A39B8F] absolute left-3 top-3" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#4A453E] mb-1">
+                      Email Address (for invoice & tracking updates)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="email"
+                        name="email"
+                        placeholder="email@example.com"
+                        value={formData.email}
+                        onChange={handleChange}
+                        className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] pl-9"
+                      />
+                      <Mail className="w-4 h-4 text-[#A39B8F] absolute left-3 top-3" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#4A453E] mb-1">
+                      Street Address & House / Flat No. <span className="text-[#721B29]">*</span>
+                    </label>
+                    <div className="relative">
+                      <textarea
+                        name="address"
+                        required
+                        rows={2}
+                        placeholder="House / Flat No., Building, Street Name, Landmark"
+                        value={formData.address}
+                        onChange={handleChange}
+                        className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] pl-9 resize-none"
+                      />
+                      <MapPin className="w-4 h-4 text-[#A39B8F] absolute left-3 top-3" />
+                    </div>
+                  </div>
+
+                  {/* PIN Code first + Auto-detected City and State */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-bold text-[#4A453E]">
+                          PIN Code <span className="text-[#721B29]">*</span>
+                        </label>
+                        {isDetectingLocation && (
+                          <span className="text-[10px] text-[#721B29] flex items-center gap-1 font-medium">
+                            <Loader2 className="w-2.5 h-2.5 animate-spin" /> Detecting...
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        name="pincode"
+                        required
+                        maxLength={6}
+                        placeholder="6-digit PIN Code"
+                        value={formData.pincode}
+                        onChange={handleChange}
+                        className="w-full px-3 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] font-medium"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-bold text-[#4A453E]">
+                          City / Town <span className="text-[#721B29]">*</span>
+                        </label>
+                        {formData.city && (
+                          <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                            Auto-selected
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        name="city"
+                        required
+                        placeholder={isDetectingLocation ? 'Detecting...' : 'Auto-filled via PIN'}
+                        value={formData.city}
+                        onChange={handleChange}
+                        className="w-full px-3 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#F8F5EE] text-[#242120] font-medium focus:outline-none focus:border-[#721B29]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-bold text-[#4A453E]">
+                          State <span className="text-[#721B29]">*</span>
+                        </label>
+                        {formData.state && (
+                          <span className="text-[10px] text-emerald-700 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                            Auto-selected
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        name="state"
+                        required
+                        placeholder={isDetectingLocation ? 'Detecting...' : 'Auto-filled via PIN'}
+                        value={formData.state}
+                        onChange={handleChange}
+                        className="w-full px-3 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#F8F5EE] text-[#242120] font-medium focus:outline-none focus:border-[#721B29]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-[#4A453E] mb-1">
+                      Customization Note / Fitting instructions (optional)
+                    </label>
                     <input
                       type="text"
-                      name="name"
-                      required
-                      placeholder="e.g. Priya Sharma"
-                      value={formData.name}
+                      name="notes"
+                      placeholder="e.g. Please shorten saree fall / gift packaging"
+                      value={formData.notes}
                       onChange={handleChange}
-                      className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] pl-9"
+                      className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29]"
                     />
-                    <User className="w-4 h-4 text-[#A39B8F] absolute left-3 top-3" />
                   </div>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#4A453E] mb-1">
-                    Phone / WhatsApp <span className="text-[#721B29]">*</span>
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="tel"
-                      name="phone"
-                      required
-                      placeholder="+91 9876543210"
-                      value={formData.phone}
-                      onChange={handleChange}
-                      className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] pl-9"
-                    />
-                    <Phone className="w-4 h-4 text-[#A39B8F] absolute left-3 top-3" />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#4A453E] mb-1">
-                  Email Address (for invoice & tracking updates)
-                </label>
-                <div className="relative">
-                  <input
-                    type="email"
-                    name="email"
-                    placeholder="priya@example.com"
-                    value={formData.email}
-                    onChange={handleChange}
-                    className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] pl-9"
-                  />
-                  <Mail className="w-4 h-4 text-[#A39B8F] absolute left-3 top-3" />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#4A453E] mb-1">
-                  Street Address & House / Flat No. <span className="text-[#721B29]">*</span>
-                </label>
-                <div className="relative">
-                  <textarea
-                    name="address"
-                    required
-                    rows={2}
-                    placeholder="House / Flat No., Building, Street Name, Landmark"
-                    value={formData.address}
-                    onChange={handleChange}
-                    className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29] pl-9 resize-none"
-                  />
-                  <MapPin className="w-4 h-4 text-[#A39B8F] absolute left-3 top-3" />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#4A453E] mb-1">
-                    City / Town <span className="text-[#721B29]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="city"
-                    required
-                    placeholder="Kurukshetra"
-                    value={formData.city}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#4A453E] mb-1">
-                    State <span className="text-[#721B29]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="state"
-                    required
-                    placeholder="Haryana"
-                    value={formData.state}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#4A453E] mb-1">
-                    PIN Code <span className="text-[#721B29]">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    name="pincode"
-                    required
-                    maxLength={6}
-                    placeholder="136118"
-                    value={formData.pincode}
-                    onChange={handleChange}
-                    className="w-full px-3 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#4A453E] mb-1">
-                  Customization Note / Fitting instructions (optional)
-                </label>
-                <input
-                  type="text"
-                  name="notes"
-                  placeholder="e.g. Please shorten saree fall / gift packaging"
-                  value={formData.notes}
-                  onChange={handleChange}
-                  className="w-full px-3.5 py-2.5 text-xs border border-[#D9CEBF] rounded-xl bg-[#FAF8F3] focus:outline-none focus:border-[#721B29]"
-                />
-              </div>
+              )}
             </div>
 
             {/* Step 2: Payment Method Selection */}

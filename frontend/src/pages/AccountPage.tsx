@@ -11,6 +11,7 @@ import {
   saveSavedAddresses,
   SavedAddress,
   CustomerProfile,
+  lookupPincode,
 } from '../utils/customerProfile';
 import { MapPin, Plus, Trash2, CheckCircle2, User, Package } from 'lucide-react';
 
@@ -38,10 +39,25 @@ export const AccountPage: React.FC = () => {
     phone: '',
     address: '',
     city: '',
-    state: 'Haryana',
+    state: '',
     pincode: '',
     isDefault: false,
   });
+
+  useEffect(() => {
+    const pin = (addressForm.pincode || '').replace(/\D/g, '').slice(0, 6);
+    if (pin.length === 6) {
+      lookupPincode(pin).then((res) => {
+        if (res) {
+          setAddressForm((f) => ({
+            ...f,
+            city: res.city || f.city,
+            state: res.state || f.state,
+          }));
+        }
+      });
+    }
+  }, [addressForm.pincode]);
 
   useEffect(() => {
     if (!currentUser) return;

@@ -24,6 +24,7 @@ import {
 import { Order } from '../types';
 import { resolveTrackingUrl } from '../utils/tracking';
 import { getBackendUrl } from '../utils/backendUrl';
+import { addOrderAddress } from '../utils/customerProfile';
 
 export const OrderConfirmationPage: React.FC = () => {
   const { orderId } = useParams<{ orderId?: string }>();
@@ -109,6 +110,17 @@ export const OrderConfirmationPage: React.FC = () => {
             addOrder(normalized);
             clearCart();
             try {
+              if (normalized.address && normalized.pincode) {
+                addOrderAddress({
+                  name: normalized.customerName,
+                  phone: normalized.phone,
+                  address: normalized.address,
+                  city: normalized.city,
+                  state: normalized.state,
+                  pincode: normalized.pincode,
+                  label: 'Delivery Address',
+                });
+              }
               localStorage.removeItem('tws_pending_order');
             } catch {}
           }
